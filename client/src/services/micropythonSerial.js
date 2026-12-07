@@ -64,6 +64,12 @@ export class MicroPythonSerialClient {
     }
 
     this.port = selectedPort;
+    try {
+      // Ensure EN/IO0 are not held in reset/bootloader mode by DTR/RTS
+      await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    } catch {
+      // ignore if adapter doesn't support setSignals
+    }
     this.keepReading = true;
     this.buffer = '';
     this.textDecoder = new TextDecoder('utf-8', { fatal: false });
@@ -194,19 +200,22 @@ export class MicroPythonSerialClient {
   }
 
   async enterRawRepl() {
-    // Send Ctrl-C twice to interrupt any running while True loop
-    await this.writeRaw('\r\x03\x03');
-    await sleep(150);
-    this.buffer = '';
-    // Send Ctrl-A to enter Raw REPL
-    await this.writeRaw('\x01');
-    const ok = await this.waitForText('raw REPL; CTRL-B to exit', 3000);
-    if (!ok) {
-      throw new Error(
-        '無法進入 MicroPython Raw REPL。請確認 ESP32 已燒錄 MicroPython 韌體，或嘗試先按一下 ESP32 上的 RST/EN 鍵。'
-      );
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      // Send Ctrl-C twice to interrupt any running while True loop
+      await this.writeRaw('\r\x03\x03');
+      await sleep(attempt === 0 ? 300 : 500);
+      this.buffer = '';
+      // Send Ctrl-A to enter Raw REPL
+      await this.writeRaw('\x01');
+      const ok = await this.waitForText('raw REPL; CTRL-B to exit', 1500);
+      if (ok) {
+        await sleep(50);
+        return;
+      }
     }
-    await sleep(50);
+    throw new Error(
+      '無法進入 MicroPython Raw REPL。請點開「序列埠監控 / REPL」確認是否有 >>> 提示字元，或按一下 ESP32 上的 EN/RST 鍵後再試。'
+    );
   }
 
   async execRaw(pythonCode) {

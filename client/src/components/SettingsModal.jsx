@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Sparkles, Cpu, Upload, ExternalLink } from 'lucide-react';
+import { X, KeyRound, Cpu, Upload, ExternalLink } from 'lucide-react';
 
 export default function SettingsModal({
   isOpen,
@@ -21,26 +21,26 @@ export default function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-cyan-400" />
-            <span>AI API 與 MicroPython 韌體設定</span>
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
+            <KeyRound className="w-5 h-5 text-cyan-400" />
+            <span>AI API Key 與 MicroPython 韌體設定</span>
           </h2>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto text-xs">
+        <div className="p-6 space-y-6 max-h-[75vh] overflow-y-auto text-sm">
           {/* AI Provider */}
           <div className="space-y-3">
-            <label className="block font-semibold text-slate-200">AI 服務供應商</label>
-            <div className="grid grid-cols-3 gap-2">
+            <label className="block font-semibold text-slate-100">選擇 AI 服務供應商</label>
+            <div className="grid grid-cols-3 gap-2.5">
               {[
                 { id: 'gemini', label: 'Google Gemini' },
                 { id: 'openai', label: 'OpenAI' },
@@ -49,7 +49,7 @@ export default function SettingsModal({
                 <button
                   key={p.id}
                   onClick={() => onChangeAiConfig({ ...aiConfig, provider: p.id })}
-                  className={`py-2 px-3 rounded-lg border font-medium transition-colors cursor-pointer ${
+                  className={`py-2.5 px-3 rounded-xl border font-semibold transition-colors cursor-pointer ${
                     aiConfig.provider === p.id
                       ? 'border-cyan-500 bg-cyan-500/15 text-cyan-300'
                       : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
@@ -62,19 +62,19 @@ export default function SettingsModal({
 
             {aiConfig.provider === 'custom' && (
               <div>
-                <label className="block text-slate-400 mb-1">API Base URL (OpenAI 相容)</label>
+                <label className="block text-slate-300 mb-1.5">API Base URL (OpenAI 相容)</label>
                 <input
                   type="text"
                   value={aiConfig.baseUrl}
                   onChange={(e) => onChangeAiConfig({ ...aiConfig, baseUrl: e.target.value })}
                   placeholder="http://localhost:11434/v1"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 focus:outline-none focus:border-cyan-500"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-slate-400 mb-1">模型名稱（選填）</label>
+              <label className="block text-slate-300 mb-1.5">模型名稱（選填）</label>
               <input
                 type="text"
                 value={aiConfig.model}
@@ -86,77 +86,77 @@ export default function SettingsModal({
                       ? 'gpt-4o-mini'
                       : 'qwen2.5-coder:7b'
                 }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 focus:outline-none focus:border-cyan-500"
               />
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">
-                API Key（僅儲存於你自己的瀏覽器 localStorage）
+              <label className="block text-slate-300 mb-1.5">
+                你的 API Key（僅儲存於你自己的瀏覽器 localStorage）
               </label>
               <input
                 type="password"
                 value={aiConfig.apiKey}
                 onChange={(e) => onChangeAiConfig({ ...aiConfig, apiKey: e.target.value })}
-                placeholder="輸入你的 API Key..."
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                placeholder="貼上你的 API Key..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 focus:outline-none focus:border-cyan-500"
               />
             </div>
           </div>
 
           {/* MicroPython Firmware Flasher */}
-          <div className="pt-4 border-t border-slate-800 space-y-2.5">
-            <div className="font-semibold text-slate-200 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+          <div className="pt-5 border-t border-slate-800 space-y-3">
+            <div className="font-semibold text-slate-100 flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <Cpu className="w-4 h-4 text-cyan-400" />
                 <span>初次使用？刷入 MicroPython 韌體 (.bin)</span>
               </span>
               <a
                 href={selectedBoard.firmwareUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="text-cyan-400 hover:underline flex items-center gap-1 font-normal"
+                className="text-cyan-400 hover:underline flex items-center gap-1 font-normal text-xs"
               >
-                <span>下載官方 .bin</span>
-                <ExternalLink className="w-3 h-3" />
+                <span>官網下載 .bin</span>
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              如果你的 ESP32 還沒裝過 MicroPython，可直接點擊下方一鍵自動安裝官方韌體，或自行選擇下載的 <code>.bin</code> 檔燒錄（位址：<code>0x{selectedBoard.flashOffset.toString(16)}</code>）。
+            <p className="text-xs text-slate-400 leading-relaxed">
+              如果你的 ESP32 還沒裝過 MicroPython，可直接點下方按鈕一鍵安裝內建官方韌體，或自行選擇 <code>.bin</code> 檔燒錄（位址：<code>0x{selectedBoard.flashOffset.toString(16)}</code>）。
             </p>
             {selectedBoard.builtinFirmwarePath && (
               <button
                 onClick={onFlashBuiltinFirmware}
                 disabled={isFlashingFirmware}
-                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold disabled:opacity-40 cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold disabled:opacity-40 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4" />
                 <span>{isFlashingFirmware ? '燒錄中...' : '一鍵自動安裝內建 ESP32 MicroPython 官方韌體'}</span>
               </button>
             )}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 pt-1">
               <input
                 type="file"
                 accept=".bin"
                 onChange={(e) => setFirmwareFile(e.target.files?.[0] || null)}
-                className="flex-1 text-[11px] text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer"
+                className="flex-1 text-xs text-slate-300 file:mr-2.5 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer"
               />
               <button
                 onClick={handleFlashClick}
                 disabled={!firmwareFile || isFlashingFirmware}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold disabled:opacity-40 cursor-pointer shrink-0"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold disabled:opacity-40 cursor-pointer shrink-0"
               >
-                <Upload className="w-3.5 h-3.5" />
-                <span>{isFlashingFirmware ? '燒錄中...' : '燒錄韌體'}</span>
+                <Upload className="w-4 h-4" />
+                <span>{isFlashingFirmware ? '燒錄中...' : '燒錄自選檔'}</span>
               </button>
             </div>
           </div>
         </div>
 
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-950/60 flex justify-end">
+        <div className="px-6 py-3.5 border-t border-slate-800 bg-slate-950/60 flex justify-end">
           <button
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold cursor-pointer"
           >
             完成
           </button>

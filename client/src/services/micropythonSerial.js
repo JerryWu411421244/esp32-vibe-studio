@@ -240,6 +240,33 @@ export class MicroPythonSerialClient {
   async sendLine(text) {
     await this.writeRaw(`${text}\r\n`);
   }
+
+  /**
+   * Probe connected ESP32 hardware: chip machine string & I2C devices on SDA=21, SCL=22.
+   */
+  async probeHardware() {
+    await this.enterRawRepl();
+    const probeCode = `
+import os, json
+from machine import Pin, SoftI2C
+info = {"machine": os.uname().machine, "i2c": []}
+try:
+    i2c = SoftI2C(scl=Pin(22), sda=Pin(21), freq=100000)
+    info["i2c"] = [hex(a) for a in i2c.scan()]
+except Exception as e:
+    info["i2c_err"] = str(e)
+print("PROBE_JSON:" + json.dumps(info))
+`;
+    this.buffer = '';
+    await this.writeRaw(probeCode + '\x04');
+    await this.waitForText('\x04>', 3500);
+    const match = this.buffer.match(/PROBE_JSON:(\{[^\r\n]+\})/);
+    await this.exitRawRepl();
+    if (match) {
+      return JSON.parse(match[1]);
+    }
+    return null;
+  }
 }
 
 /**

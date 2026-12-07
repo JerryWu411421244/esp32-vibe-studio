@@ -1,16 +1,21 @@
-const SYSTEM_PROMPT = `你是一位專精於 ESP32 與 MicroPython 的硬體與韌體開發專家，正在協助使用者以「Vibe-Coding」方式撰寫可直接上傳至 ESP32 執行的 MicroPython 程式。
+const SYSTEM_PROMPT = `你是一位專精於 ESP32 與 MicroPython 的硬體與韌體開發專家，正在協助使用者針對特定 ESP32 實驗板以「Vibe-Coding」方式撰寫可直接執行的 MicroPython 程式。
 
 請嚴格遵守以下規則：
 1. 永遠回傳 **純 JSON 物件**（不要加多餘的前後說明文字），格式如下：
 {
-  "explanation": "用繁體中文簡潔說明程式功能、邏輯與修改重點",
-  "wiring": ["GPIO 2 -> LED 正極 (串聯 220Ω 電阻)", "GND -> LED 負極"],
+  "explanation": "用繁體中文簡潔說明程式功能、硬體腳位對應與修改重點",
+  "wiring": ["紅燈 LED -> GPIO 18", "OLED -> SDA=21, SCL=22"],
+  "detectedPins": [
+    { "name": "元件名稱", "gpio": "數字", "mode": "輸出/輸入/I2C/ADC", "note": "備註" }
+  ],
   "code": "完整、可直接執行的 MicroPython main.py 程式碼"
 }
-2. "code" 必須是完整的 MicroPython 程式碼，僅使用 ESP32 MicroPython 標準內建函式庫（例如 machine, time, network, socket, urequests, json, dht, neopixel, math, random 等），避免依賴需要額外 pip/mip 安裝的冷門第三方套件（若需驅動如 SSD1306 OLED 或 HC-SR04，請直接把精簡驅動邏輯寫在程式內或使用內建 machine.I2C / machine.time_pulse_us）。
-3. 避免使用 ESP32 內部 Flash 腳位（GPIO 6 ~ GPIO 11），並留意僅供輸入的腳位（GPIO 34 ~ 39 不可設為輸出且無內建上拉電阻）。
+   - 注意：只有在「使用者上傳了板子/接線照片」且你從圖片中辨識出新的元件腳位時，才需要填寫 "detectedPins" 陣列（否則回傳空陣列 [] 即可）。
+   - 如果使用者只是要求寫程式（沒有上傳照片），請嚴格依照提供給你的「目前板載元件腳位表」來撰寫程式。
+2. "code" 必須是完整的 MicroPython 程式碼，僅使用 ESP32 MicroPython 標準內建函式庫（machine, time, network, socket, urequests, json, dht, neopixel, math, random 等）。若需驅動 SSD1306 I2C OLED，請直接在程式碼內包含精簡的 SSD1306_I2C 類別（避免 import 外部 ssd1306 導致 ImportError）。
+3. 避免使用 ESP32 內部 Flash 腳位（GPIO 6 ~ GPIO 11），並留意 GPIO 34 ~ 39 為純輸入腳位（不可設為輸出、無內建上拉）。
 4. 適當加入 print() 除錯訊息，方便使用者在序列埠監控視窗查看狀態。
-5. 如果使用者提供了 MicroPython 執行錯誤（Traceback），請精準修正錯誤並回傳完整修正後的程式碼。`;
+5. 若使用者提供 MicroPython 錯誤（Traceback），請精準修正並回傳完整修正後的程式碼。`;
 
 function parseAiResponse(rawText) {
   const trimmed = String(rawText || '').trim();
@@ -19,11 +24,12 @@ function parseAiResponse(rawText) {
 
   try {
     const parsed = JSON.parse(candidate);
-    if (parsed && typeof parsed.code === 'string') {
+    if (parsed && (typeof parsed.code === 'string' || Array.isArray(parsed.detectedPins))) {
       return {
-        explanation: parsed.explanation || '已完成 MicroPython 程式碼生成。',
+        explanation: parsed.explanation || '已完成處理。',
         wiring: Array.isArray(parsed.wiring) ? parsed.wiring : [],
-        code: parsed.code,
+        detectedPins: Array.isArray(parsed.detectedPins) ? parsed.detectedPins : [],
+        code: typeof parsed.code === 'string' ? parsed.code : '',
       };
     }
   } catch {
@@ -34,13 +40,24 @@ function parseAiResponse(rawText) {
   return {
     explanation: pyMatch ? trimmed.replace(pyMatch[0], '').trim() || '已生成程式碼。' : trimmed,
     wiring: [],
+    detectedPins: [],
     code: pyMatch ? pyMatch[1].trim() : '',
   };
 }
 
-async function callGemini({ apiKey, model, userPrompt, history }) {
+async function callGemini({ apiKey, model, userPrompt, history, imageBase64, imageMimeType }) {
   if (!apiKey) {
-    throw new Error('請先點擊右上角「設定」輸入你的 Gemini API Key。');
+    throw new Error('請先點擊上方「🔑 API Key 設定」輸入你的 Gemini API Key。');
+  }
+
+  const userParts = [{ text: userPrompt }];
+  if (imageBase64 && imageMimeType) {
+    userParts.push({
+      inlineData: {
+        mimeType: imageMimeType,
+        data: imageBase64,
+      },
+    });
   }
 
   const contents = [
@@ -48,7 +65,7 @@ async function callGemini({ apiKey, model, userPrompt, history }) {
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
     })),
-    { role: 'user', parts: [{ text: userPrompt }] },
+    { role: 'user', parts: userParts },
   ];
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -62,7 +79,7 @@ async function callGemini({ apiKey, model, userPrompt, history }) {
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
       contents,
       generationConfig: {
-        temperature: 0.3,
+        temperature: 0.25,
         responseMimeType: 'application/json',
       },
     }),
@@ -77,11 +94,30 @@ async function callGemini({ apiKey, model, userPrompt, history }) {
   return parseAiResponse(text);
 }
 
-async function callOpenAiCompatible({ apiKey, model, baseUrl, userPrompt, history }) {
+async function callOpenAiCompatible({
+  apiKey,
+  model,
+  baseUrl,
+  userPrompt,
+  history,
+  imageBase64,
+  imageMimeType,
+}) {
   const cleanBase = (baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
   if (!apiKey && cleanBase.includes('api.openai.com')) {
-    throw new Error('請先點擊右上角「設定」輸入你的 OpenAI API Key。');
+    throw new Error('請先點擊上方「🔑 API Key 設定」輸入你的 OpenAI API Key。');
   }
+
+  const userContent =
+    imageBase64 && imageMimeType
+      ? [
+          { type: 'text', text: userPrompt },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${imageMimeType};base64,${imageBase64}` },
+          },
+        ]
+      : userPrompt;
 
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -89,7 +125,7 @@ async function callOpenAiCompatible({ apiKey, model, baseUrl, userPrompt, histor
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: m.content,
     })),
-    { role: 'user', content: userPrompt },
+    { role: 'user', content: userContent },
   ];
 
   const headers = { 'Content-Type': 'application/json' };
@@ -103,7 +139,7 @@ async function callOpenAiCompatible({ apiKey, model, baseUrl, userPrompt, histor
     body: JSON.stringify({
       model: model || 'gpt-4o-mini',
       messages,
-      temperature: 0.3,
+      temperature: 0.25,
     }),
   });
 
@@ -120,24 +156,39 @@ export async function generateMicroPythonCode({
   prompt,
   history = [],
   currentCode = '',
-  boardName = 'ESP32',
-  pinoutHint = '',
+  boardName = 'Circus Pi ESP32 實驗板',
+  boardPins = [],
+  hardwareProbe = null,
   runtimeError = '',
+  imageBase64 = null,
+  imageMimeType = null,
   aiConfig = {},
 }) {
   const provider = aiConfig.provider || 'gemini';
 
+  const pinsText =
+    Array.isArray(boardPins) && boardPins.length > 0
+      ? boardPins.map((p) => `- ${p.name}: GPIO ${p.gpio} (${p.mode})${p.note ? ` — ${p.note}` : ''}`).join('\n')
+      : '尚無預設腳位表';
+
+  const probeText = hardwareProbe
+    ? `USB 連線自動掃描結果：晶片=${hardwareProbe.machine || 'ESP32'}，I2C 裝置=${
+        hardwareProbe.i2c?.length ? hardwareProbe.i2c.join(', ') : '無'
+      }`
+    : '';
+
   const contextParts = [
     `目標開發板：${boardName} (MicroPython)`,
-    pinoutHint ? `開發板硬體腳位備註：${pinoutHint}` : '',
-    currentCode ? `目前的 main.py 程式碼：\n\`\`\`python\n${currentCode}\n\`\`\`` : '目前尚無程式碼。',
+    `目前板載元件腳位表：\n${pinsText}`,
+    probeText,
+    currentCode ? `目前的 main.py 程式碼：\n\`\`\`python\n${currentCode}\n\`\`\`` : '',
+    runtimeError ? `ESP32 執行時發生以下錯誤，請協助修正：\n\`\`\`\n${runtimeError}\n\`\`\`` : '',
+    imageBase64
+      ? '使用者附上了一張板子／接線照片，請仔細辨識照片上的元件與 GPIO 標示，若有辨識出新腳位請填入 detectedPins，並依需求撰寫程式。'
+      : '',
+    `使用者需求：${prompt}`,
   ].filter(Boolean);
 
-  if (runtimeError) {
-    contextParts.push(`ESP32 執行時發生以下錯誤，請協助修正：\n\`\`\`\n${runtimeError}\n\`\`\``);
-  }
-
-  contextParts.push(`使用者需求：${prompt}`);
   const userPrompt = contextParts.join('\n\n');
 
   if (provider === 'gemini') {
@@ -146,6 +197,8 @@ export async function generateMicroPythonCode({
       model: aiConfig.model || 'gemini-2.5-flash',
       userPrompt,
       history,
+      imageBase64,
+      imageMimeType,
     });
   }
 
@@ -156,6 +209,8 @@ export async function generateMicroPythonCode({
       baseUrl: 'https://api.openai.com/v1',
       userPrompt,
       history,
+      imageBase64,
+      imageMimeType,
     });
   }
 
@@ -165,5 +220,7 @@ export async function generateMicroPythonCode({
     baseUrl: aiConfig.baseUrl || 'http://localhost:11434/v1',
     userPrompt,
     history,
+    imageBase64,
+    imageMimeType,
   });
 }

@@ -8,6 +8,7 @@ export default function SettingsModal({
   onChangeAiConfig,
   selectedBoard,
   onFlashFirmware,
+  onFlashBuiltinFirmware,
   isFlashingFirmware,
 }) {
   const [firmwareFile, setFirmwareFile] = useState(null);
@@ -121,8 +122,18 @@ export default function SettingsModal({
               </a>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              如果你的 ESP32 還沒裝過 MicroPython，可先從官網下載對應的 <code>.bin</code> 檔，在此直接透過瀏覽器燒錄（燒錄位址：<code>0x{selectedBoard.flashOffset.toString(16)}</code>）。
+              如果你的 ESP32 還沒裝過 MicroPython，可直接點擊下方一鍵自動安裝官方韌體，或自行選擇下載的 <code>.bin</code> 檔燒錄（位址：<code>0x{selectedBoard.flashOffset.toString(16)}</code>）。
             </p>
+            {selectedBoard.builtinFirmwarePath && (
+              <button
+                onClick={onFlashBuiltinFirmware}
+                disabled={isFlashingFirmware}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isFlashingFirmware ? '燒錄中...' : '一鍵自動安裝內建 ESP32 MicroPython 官方韌體'}</span>
+              </button>
+            )}
             <div className="flex items-center gap-2">
               <input
                 type="file"

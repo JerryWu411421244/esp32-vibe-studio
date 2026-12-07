@@ -121,6 +121,7 @@ export async function generateMicroPythonCode({
   history = [],
   currentCode = '',
   boardName = 'ESP32',
+  pinoutHint = '',
   runtimeError = '',
   aiConfig = {},
 }) {
@@ -128,8 +129,9 @@ export async function generateMicroPythonCode({
 
   const contextParts = [
     `目標開發板：${boardName} (MicroPython)`,
+    pinoutHint ? `開發板硬體腳位備註：${pinoutHint}` : '',
     currentCode ? `目前的 main.py 程式碼：\n\`\`\`python\n${currentCode}\n\`\`\`` : '目前尚無程式碼。',
-  ];
+  ].filter(Boolean);
 
   if (runtimeError) {
     contextParts.push(`ESP32 執行時發生以下錯誤，請協助修正：\n\`\`\`\n${runtimeError}\n\`\`\``);

@@ -27,6 +27,7 @@ export default function App() {
 
   const [isUploading, setIsUploading] = useState(false);
   const [isFlashingFirmware, setIsFlashingFirmware] = useState(false);
+  const [needsFirmwareFlash, setNeedsFirmwareFlash] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [lastRuntimeError, setLastRuntimeError] = useState('');
 
@@ -109,6 +110,7 @@ export default function App() {
         history,
         currentCode: code,
         boardName: selectedBoard.name,
+        pinoutHint: selectedBoard.pinoutHint || '',
         runtimeError,
         aiConfig,
       });
@@ -155,6 +157,7 @@ export default function App() {
     } catch (err) {
       appendLog(`執行失敗：${err.message}`, 'error');
       setLastRuntimeError(err.message);
+      if (err.message.includes('Raw REPL')) setNeedsFirmwareFlash(true);
       setBottomTab('logs');
     } finally {
       setIsUploading(false);
@@ -178,12 +181,13 @@ export default function App() {
     } catch (err) {
       appendLog(`上傳失敗：${err.message}`, 'error');
       setLastRuntimeError(err.message);
+      if (err.message.includes('Raw REPL')) setNeedsFirmwareFlash(true);
     } finally {
       setIsUploading(false);
     }
   };
 
-  const handleFlashFirmware = async (file) => {
+  const flashFromArrayBuffer = async (arrayBuffer) => {
     if (serialConnected) {
       await serialRef.current.disconnect();
       setSerialConnected(false);
@@ -194,7 +198,6 @@ export default function App() {
     setUploadProgress(0);
 
     try {
-      const arrayBuffer = await file.arrayBuffer();
       await flashMicroPythonFirmware({
         arrayBuffer,
         flashOffset: selectedBoard.flashOffset,
@@ -202,11 +205,31 @@ export default function App() {
         onLog: (m) => appendLog(m),
         onProgress: (p) => setUploadProgress(p),
       });
-      appendLog('MicroPython 韌體燒錄完成！現在可以點擊「連接 ESP32」開始寫程式。', 'success');
+      setNeedsFirmwareFlash(false);
+      appendLog('MicroPython 韌體燒錄完成！現在可以點擊「連接 ESP32」或「上傳到 ESP32」開始使用。', 'success');
     } catch (err) {
       appendLog(`韌體燒錄失敗：${err.message}`, 'error');
     } finally {
       setIsFlashingFirmware(false);
+    }
+  };
+
+  const handleFlashFirmware = async (file) => {
+    const arrayBuffer = await file.arrayBuffer();
+    await flashFromArrayBuffer(arrayBuffer);
+  };
+
+  const handleFlashBuiltinFirmware = async () => {
+    if (!selectedBoard.builtinFirmwarePath) return;
+    setBottomTab('logs');
+    appendLog('正在載入內建 ESP32 MicroPython 官方韌體...');
+    try {
+      const res = await fetch(selectedBoard.builtinFirmwarePath);
+      if (!res.ok) throw new Error('無法讀取內建韌體檔案');
+      const arrayBuffer = await res.arrayBuffer();
+      await flashFromArrayBuffer(arrayBuffer);
+    } catch (err) {
+      appendLog(`載入內建韌體失敗：${err.message}`, 'error');
     }
   };
 
@@ -230,6 +253,26 @@ export default function App() {
           {!window.isSecureContext
             ? '注意：目前透過非 HTTPS 連線存取，瀏覽器會停用 WebSerial 功能。請使用 HTTPS 網址開啟。'
             : '注意：目前瀏覽器不支援 WebSerial API，請改用電腦版 Chrome 或 Microsoft Edge。'}
+        </div>
+      )}
+
+      {/* Auto-detect Missing MicroPython Firmware Banner */}
+      {needsFirmwareFlash && selectedBoard.builtinFirmwarePath && (
+        <div className="bg-cyan-500/15 border-b border-cyan-500/30 px-4 py-2 text-xs text-cyan-100 flex items-center justify-center gap-3 shrink-0">
+          <span>偵測到這塊 ESP32 尚未安裝 MicroPython 韌體（可能原本是 Arduino 程式）。</span>
+          <button
+            onClick={handleFlashBuiltinFirmware}
+            disabled={isFlashingFirmware}
+            className="px-3 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {isFlashingFirmware ? '正在燒錄韌體...' : '一鍵自動安裝 MicroPython 韌體'}
+          </button>
+          <button
+            onClick={() => setNeedsFirmwareFlash(false)}
+            className="text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            忽略
+          </button>
         </div>
       )}
 
@@ -291,6 +334,7 @@ export default function App() {
         onChangeAiConfig={setAiConfig}
         selectedBoard={selectedBoard}
         onFlashFirmware={handleFlashFirmware}
+        onFlashBuiltinFirmware={handleFlashBuiltinFirmware}
         isFlashingFirmware={isFlashingFirmware}
       />
     </div>

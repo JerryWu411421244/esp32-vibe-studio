@@ -4,7 +4,18 @@ export const DEFAULT_BOARDS = [
     name: 'ESP32 (經典款 WROOM-32)',
     chip: 'ESP32',
     flashOffset: 0x1000,
+    builtinFirmwarePath: './firmware/esp32-micropython.bin',
     firmwareUrl: 'https://micropython.org/download/ESP32_GENERIC/',
+  },
+  {
+    id: 'circuspi-esp32s',
+    name: 'Circus Pi ESP32 實驗板 (ESP-32S)',
+    chip: 'ESP32',
+    flashOffset: 0x1000,
+    builtinFirmwarePath: './firmware/esp32-micropython.bin',
+    firmwareUrl: 'https://micropython.org/download/ESP32_GENERIC/',
+    pinoutHint:
+      '此板為 Circus Pi ESP32 創客實驗板（ESP-32S）：可變電阻接在 GPIO 2（避免將 GPIO 2 當成板載 LED 控制），OLED 螢幕為 I2C (SDA=GPIO 21, SCL=GPIO 22)；使用板載紅/黃/綠 LED 或按鈕時請確認或詢問使用者板子上的黃色 IO 標示。',
   },
   {
     id: 'esp32s3',

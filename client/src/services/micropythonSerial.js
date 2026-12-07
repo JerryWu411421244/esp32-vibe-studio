@@ -48,11 +48,11 @@ export class MicroPythonSerialClient {
     this.onDataCallback = onData;
     this.onDisconnectCallback = onDisconnect;
 
-    this.port = await navigator.serial.requestPort();
+    const selectedPort = await navigator.serial.requestPort();
 
-    if (!this.port.readable && !this.port.writable) {
+    if (!selectedPort.readable && !selectedPort.writable) {
       try {
-        await this.port.open({ baudRate });
+        await selectedPort.open({ baudRate });
       } catch (err) {
         if (String(err?.message || '').toLowerCase().includes('already open')) {
           throw new Error(
@@ -63,34 +63,70 @@ export class MicroPythonSerialClient {
       }
     }
 
+    this.port = selectedPort;
     this.keepReading = true;
     this.buffer = '';
+    this.textDecoder = new TextDecoder('utf-8', { fatal: false });
+    this.textEncoder = new TextEncoder();
 
-    const decoder = new TextDecoderStream();
-    this.readableStreamClosed = this.port.readable.pipeTo(decoder.writable);
-    this.reader = decoder.readable.getReader();
+    if (this.port.writable && !this.port.writable.locked) {
+      this.writer = this.port.writable.getWriter();
+    }
 
-    const encoder = new TextEncoderStream();
-    this.writableStreamClosed = encoder.readable.pipeTo(this.port.writable);
-    this.writer = encoder.writable.getWriter();
-
+    // Background read loop using raw Uint8Array reader (resilient to ESP32 reset glitches)
     (async () => {
+      const portRef = this.port;
       try {
-        while (this.keepReading) {
-          const { value, done } = await this.reader.read();
-          if (done) break;
-          if (value) {
-            this.buffer += value;
-            if (this.buffer.length > 20000) {
-              this.buffer = this.buffer.slice(-10000);
-            }
-            this.onDataCallback?.(value);
+        while (this.keepReading && portRef?.readable) {
+          if (portRef.readable.locked) {
+            await sleep(50);
+            continue;
           }
+          const reader = portRef.readable.getReader();
+          this.reader = reader;
+          try {
+            while (this.keepReading) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value && value.length > 0) {
+                const text = this.textDecoder.decode(value, { stream: true });
+                if (text) {
+                  this.buffer += text;
+                  if (this.buffer.length > 20000) {
+                    this.buffer = this.buffer.slice(-10000);
+                  }
+                  this.onDataCallback?.(text);
+                }
+              }
+            }
+          } catch (readErr) {
+            // Recover from transient UART framing/break/overrun errors during ESP32 reset
+            const msg = String(readErr?.name || readErr?.message || '');
+            if (
+              this.keepReading &&
+              portRef.readable &&
+              (msg.includes('Break') || msg.includes('Framing') || msg.includes('Overrun') || msg.includes('Parity'))
+            ) {
+              await sleep(100);
+              continue;
+            }
+            throw readErr;
+          } finally {
+            try {
+              reader.releaseLock();
+            } catch {
+              // ignore
+            }
+            if (this.reader === reader) {
+              this.reader = null;
+            }
+          }
+          if (!portRef.readable) break;
         }
       } catch {
-        // stream closed or device unplugged
+        // Device unplugged or fatal stream error
       } finally {
-        this.cleanupRefs();
+        await this.disconnect();
         this.onDisconnectCallback?.();
       }
     })();
@@ -105,29 +141,45 @@ export class MicroPythonSerialClient {
 
   async disconnect() {
     this.keepReading = false;
-    try {
-      await this.reader?.cancel();
-      await this.readableStreamClosed?.catch(() => {});
-    } catch {
-      // ignore
-    }
-    try {
-      await this.writer?.close();
-      await this.writableStreamClosed?.catch(() => {});
-    } catch {
-      // ignore
-    }
-    try {
-      await this.port?.close();
-    } catch {
-      // ignore
-    }
+    const portRef = this.port;
+    const readerRef = this.reader;
+    const writerRef = this.writer;
     this.cleanupRefs();
+
+    try {
+      await readerRef?.cancel();
+    } catch {
+      // ignore
+    }
+    try {
+      readerRef?.releaseLock();
+    } catch {
+      // ignore
+    }
+    try {
+      writerRef?.releaseLock();
+    } catch {
+      // ignore
+    }
+    try {
+      if (portRef && (portRef.readable || portRef.writable)) {
+        await portRef.close();
+      }
+    } catch {
+      // ignore
+    }
   }
 
   async writeRaw(text) {
-    if (!this.writer) throw new Error('尚未連線至 ESP32。');
-    await this.writer.write(text);
+    if (!this.writer) {
+      if (this.port?.writable && !this.port.writable.locked) {
+        this.writer = this.port.writable.getWriter();
+      } else {
+        throw new Error('尚未連線至 ESP32。');
+      }
+    }
+    const bytes = this.textEncoder ? this.textEncoder.encode(text) : new TextEncoder().encode(text);
+    await this.writer.write(bytes);
   }
 
   async waitForText(target, timeoutMs = 4000) {

@@ -1,0 +1,15 @@
+{
+  "name": "esp32-vibe-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Vibe-Coding IDE & WebSerial Flasher for ESP32",
+  "scripts": {
+    "install:all": "npm.cmd --prefix server install && npm.cmd --prefix client install",
+    "dev": "concurrently -n SERVER,CLIENT -c cyan,magenta \"npm.cmd --prefix server run dev\" \"npm.cmd --prefix client run dev\"",
+    "build": "npm.cmd --prefix client run build",
+    "start": "npm.cmd --prefix server start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

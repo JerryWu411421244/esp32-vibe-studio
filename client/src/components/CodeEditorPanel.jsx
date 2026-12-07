@@ -16,7 +16,7 @@ export default function CodeEditorPanel({ code, onChange, onReset }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sketch.ino';
+    a.download = 'main.py';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -27,9 +27,9 @@ export default function CodeEditorPanel({ code, onChange, onReset }) {
       <div className="h-10 px-3 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 text-xs text-slate-300 font-medium">
           <Code2 className="w-4 h-4 text-cyan-400" />
-          <span>sketch.ino</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-            Arduino C++
+          <span>main.py</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            MicroPython
           </span>
         </div>
 
@@ -46,7 +46,7 @@ export default function CodeEditorPanel({ code, onChange, onReset }) {
             className="flex items-center gap-1 px-2 py-1 rounded text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>下載 .ino</span>
+            <span>下載 main.py</span>
           </button>
           <button
             onClick={onReset}
@@ -63,7 +63,7 @@ export default function CodeEditorPanel({ code, onChange, onReset }) {
       <div className="flex-1 min-h-0">
         <Editor
           height="100%"
-          defaultLanguage="cpp"
+          defaultLanguage="python"
           theme="vs-dark"
           value={code}
           onChange={(val) => onChange(val ?? '')}
@@ -74,7 +74,7 @@ export default function CodeEditorPanel({ code, onChange, onReset }) {
             fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
             scrollBeyondLastLine: false,
             automaticLayout: true,
-            tabSize: 2,
+            tabSize: 4,
             padding: { top: 12 },
           }}
         />

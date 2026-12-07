@@ -5,8 +5,12 @@ import CodeEditorPanel from './components/CodeEditorPanel';
 import BottomPanel from './components/BottomPanel';
 import SettingsModal from './components/SettingsModal';
 import { DEFAULT_BOARDS, STARTER_CODE } from './constants/boards';
-import { fetchHealth, fetchBoards, sendAiChat, compileSketch } from './services/api';
-import { flashEsp32Binary, SerialMonitorClient, isWebSerialSupported } from './services/webSerial';
+import { generateMicroPythonCode } from './services/aiClient';
+import {
+  MicroPythonSerialClient,
+  flashMicroPythonFirmware,
+  isWebSerialSupported,
+} from './services/micropythonSerial';
 
 const STORAGE_AI_KEY = 'esp32_vibe_ai_config';
 
@@ -15,33 +19,25 @@ function nowTime() {
 }
 
 export default function App() {
-  const [boards, setBoards] = useState(DEFAULT_BOARDS);
   const [selectedBoard, setSelectedBoard] = useState(DEFAULT_BOARDS[0]);
-  const [health, setHealth] = useState(null);
-
   const [code, setCode] = useState(STARTER_CODE);
-  const [libraries, setLibraries] = useState([]);
   const [messages, setMessages] = useState([]);
   const [autoApply, setAutoApply] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  const [isCompiling, setIsCompiling] = useState(false);
-  const [isFlashing, setIsFlashing] = useState(false);
-  const [flashProgress, setFlashProgress] = useState(0);
-  const [lastCompileError, setLastCompileError] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [isFlashingFirmware, setIsFlashingFirmware] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [lastRuntimeError, setLastRuntimeError] = useState('');
 
-  const [bottomTab, setBottomTab] = useState('build');
+  const [bottomTab, setBottomTab] = useState('serial');
   const [logs, setLogs] = useState([]);
 
-  // Serial Monitor state
-  const serialRef = useRef(new SerialMonitorClient());
+  const serialRef = useRef(new MicroPythonSerialClient());
   const [serialConnected, setSerialConnected] = useState(false);
-  const [serialBaud, setSerialBaud] = useState(115200);
   const [serialLogs, setSerialLogs] = useState('');
 
-  // Settings Modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [flashBaud, setFlashBaud] = useState(115200);
   const [aiConfig, setAiConfig] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_AI_KEY);
@@ -60,34 +56,44 @@ export default function App() {
     localStorage.setItem(STORAGE_AI_KEY, JSON.stringify(aiConfig));
   }, [aiConfig]);
 
-  useEffect(() => {
-    fetchHealth()
-      .then((h) => {
-        setHealth(h);
-        if (h?.envConfigured?.defaultProvider) {
-          setAiConfig((prev) =>
-            prev.apiKey ? prev : { ...prev, provider: h.envConfigured.defaultProvider }
-          );
+  const ensureConnected = async () => {
+    if (serialRef.current.isConnected()) return true;
+    await serialRef.current.connect({
+      baudRate: 115200,
+      onData: (chunk) => {
+        setSerialLogs((prev) => (prev + chunk).slice(-30000));
+        if (chunk.includes('Traceback (most recent call last):')) {
+          setLastRuntimeError((prev) => prev || chunk);
         }
-      })
-      .catch(() => {
-        appendLog('無法連線至後端編譯伺服器（請確認已啟動 npm run dev）', 'warn');
-      });
+      },
+      onDisconnect: () => {
+        setSerialConnected(false);
+        appendLog('ESP32 序列埠已斷開連線。', 'warn');
+      },
+    });
+    setSerialConnected(true);
+    appendLog('已成功連線至 ESP32 序列埠！', 'success');
+    return true;
+  };
 
-    fetchBoards()
-      .then((res) => {
-        if (Array.isArray(res.boards) && res.boards.length > 0) {
-          setBoards(res.boards);
-          setSelectedBoard(res.boards[0]);
-        }
-      })
-      .catch(() => {});
-  }, [appendLog]);
+  const handleConnectToggle = async () => {
+    if (serialConnected) {
+      await serialRef.current.disconnect();
+      setSerialConnected(false);
+    } else {
+      try {
+        await ensureConnected();
+      } catch (err) {
+        appendLog(`連線失敗：${err.message}`, 'error');
+        setBottomTab('logs');
+      }
+    }
+  };
 
-  const handleSendMessage = async (promptText, compileError = '') => {
+  const handleSendMessage = async (promptText, runtimeError = '') => {
     const userMsg = {
       role: 'user',
-      content: compileError ? `請幫我修復以下編譯錯誤：\n${compileError}` : promptText,
+      content: runtimeError ? `請幫我修復以下錯誤：\n${runtimeError}` : promptText,
     };
     setMessages((prev) => [...prev, userMsg]);
     setIsGenerating(true);
@@ -98,21 +104,19 @@ export default function App() {
         content: m.content,
       }));
 
-      const res = await sendAiChat({
+      const res = await generateMicroPythonCode({
         prompt: promptText,
         history,
         currentCode: code,
         boardName: selectedBoard.name,
-        fqbn: selectedBoard.fqbn,
-        compileError,
+        runtimeError,
         aiConfig,
       });
 
       const assistantMsg = {
         role: 'assistant',
-        content: res.explanation || '已生成程式碼。',
+        content: res.explanation || '已生成 MicroPython 程式碼。',
         wiring: res.wiring || [],
-        libraries: res.libraries || [],
         code: res.code || '',
       };
 
@@ -120,125 +124,117 @@ export default function App() {
 
       if (autoApply && res.code) {
         setCode(res.code);
-        setLibraries(res.libraries || []);
-        setLastCompileError('');
-        appendLog('AI 已更新程式碼至編輯器。', 'success');
+        setLastRuntimeError('');
+        appendLog('AI 已更新程式碼至編輯器 (main.py)。', 'success');
       }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
         { role: 'assistant', content: `錯誤：${err.message}`, isError: true },
       ]);
+      if (err.message.includes('API Key')) {
+        setSettingsOpen(true);
+      }
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const handleCompileOnly = async () => {
-    setBottomTab('build');
-    setIsCompiling(true);
-    setLastCompileError('');
-    appendLog(`開始編譯 (${selectedBoard.name} / ${selectedBoard.fqbn})...`);
-
+  const handleRunInRam = async () => {
+    setIsUploading(true);
+    setUploadProgress(30);
+    setLastRuntimeError('');
     try {
-      const res = await compileSketch({
-        code,
-        fqbn: selectedBoard.fqbn,
-        libraries,
+      await ensureConnected();
+      setBottomTab('serial');
+      await serialRef.current.runInRam(code, {
+        onLog: (m) => appendLog(m),
       });
-      if (res.installedLogs?.length) {
-        res.installedLogs.forEach((l) => appendLog(l));
-      }
-      appendLog(
-        `編譯成功！韌體大小：${(res.sizeBytes / 1024).toFixed(1)} KB`,
-        'success'
-      );
-      return res;
+      setUploadProgress(100);
+      appendLog('已送出即時執行指令！', 'success');
     } catch (err) {
-      const msg = err.message || '編譯失敗';
-      appendLog(msg, 'error');
-      setLastCompileError(msg);
-      return null;
+      appendLog(`執行失敗：${err.message}`, 'error');
+      setLastRuntimeError(err.message);
+      setBottomTab('logs');
     } finally {
-      setIsCompiling(false);
+      setIsUploading(false);
     }
   };
 
-  const handleCompileAndFlash = async () => {
+  const handleUploadMainPy = async () => {
+    setIsUploading(true);
+    setUploadProgress(0);
+    setLastRuntimeError('');
+    setBottomTab('logs');
+
+    try {
+      await ensureConnected();
+      await serialRef.current.uploadAndRunMainPy(code, {
+        onLog: (m) => appendLog(m),
+        onProgress: (p) => setUploadProgress(p),
+      });
+      appendLog('main.py 已儲存至 ESP32 並重新啟動執行！', 'success');
+      setBottomTab('serial');
+    } catch (err) {
+      appendLog(`上傳失敗：${err.message}`, 'error');
+      setLastRuntimeError(err.message);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleFlashFirmware = async (file) => {
     if (serialConnected) {
-      appendLog('燒錄前自動斷開序列埠監控連線...', 'warn');
       await serialRef.current.disconnect();
       setSerialConnected(false);
     }
-
-    const compiled = await handleCompileOnly();
-    if (!compiled) return;
-
-    setIsFlashing(true);
-    setFlashProgress(0);
-    setBottomTab('build');
+    setIsFlashingFirmware(true);
+    setBottomTab('logs');
+    setSettingsOpen(false);
+    setUploadProgress(0);
 
     try {
-      await flashEsp32Binary({
-        mergedBinBase64: compiled.mergedBinBase64,
-        flashOffset: compiled.flashOffset ?? 0x0,
-        baudrate: flashBaud,
-        onLog: (msg) => appendLog(msg),
-        onProgress: (pct) => setFlashProgress(pct),
+      const arrayBuffer = await file.arrayBuffer();
+      await flashMicroPythonFirmware({
+        arrayBuffer,
+        flashOffset: selectedBoard.flashOffset,
+        baudrate: 115200,
+        onLog: (m) => appendLog(m),
+        onProgress: (p) => setUploadProgress(p),
       });
-      appendLog('ESP32 燒錄成功並已重新啟動！', 'success');
+      appendLog('MicroPython 韌體燒錄完成！現在可以點擊「連接 ESP32」開始寫程式。', 'success');
     } catch (err) {
-      appendLog(`燒錄失敗：${err.message}`, 'error');
+      appendLog(`韌體燒錄失敗：${err.message}`, 'error');
     } finally {
-      setIsFlashing(false);
+      setIsFlashingFirmware(false);
     }
-  };
-
-  const handleConnectSerial = async () => {
-    try {
-      await serialRef.current.connect({
-        baudRate: serialBaud,
-        onData: (chunk) => setSerialLogs((prev) => (prev + chunk).slice(-30000)),
-        onDisconnect: () => setSerialConnected(false),
-      });
-      setSerialConnected(true);
-    } catch (err) {
-      appendLog(`序列埠連線失敗：${err.message}`, 'error');
-      setBottomTab('build');
-    }
-  };
-
-  const handleDisconnectSerial = async () => {
-    await serialRef.current.disconnect();
-    setSerialConnected(false);
   };
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       <Header
-        boards={boards}
+        boards={DEFAULT_BOARDS}
         selectedBoard={selectedBoard}
         onSelectBoard={setSelectedBoard}
-        health={health}
-        isCompiling={isCompiling}
-        isFlashing={isFlashing}
-        onCompileOnly={handleCompileOnly}
-        onCompileAndFlash={handleCompileAndFlash}
+        isConnected={serialConnected}
+        isUploading={isUploading || isFlashingFirmware}
+        onConnectToggle={handleConnectToggle}
+        onRunInRam={handleRunInRam}
+        onUploadMainPy={handleUploadMainPy}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      {/* HTTPS / WebSerial Context Warning for Public Links */}
+      {/* HTTPS / WebSerial Warning */}
       {(!window.isSecureContext || !isWebSerialSupported()) && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-200 flex items-center justify-center text-center shrink-0">
           {!window.isSecureContext
-            ? '注意：目前透過非 HTTPS 連線存取，瀏覽器會停用 WebSerial 燒錄功能。公開分享時請使用 HTTPS 網址（如 Cloudflare Tunnel、Render、Railway 或 Cloud Run）。'
-            : '注意：目前瀏覽器不支援 WebSerial API，請改用電腦版 Chrome 或 Microsoft Edge 以進行 ESP32 燒錄與序列埠監控。'}
+            ? '注意：目前透過非 HTTPS 連線存取，瀏覽器會停用 WebSerial 功能。請使用 HTTPS 網址開啟。'
+            : '注意：目前瀏覽器不支援 WebSerial API，請改用電腦版 Chrome 或 Microsoft Edge。'}
         </div>
       )}
 
       {/* Main Split Workspace */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        {/* Left: AI Vibe-Coding Chat */}
         <div className="w-full md:w-[38%] lg:w-[35%] h-1/2 md:h-full min-h-0">
           <AiChatPanel
             messages={messages}
@@ -246,21 +242,19 @@ export default function App() {
             autoApply={autoApply}
             onToggleAutoApply={setAutoApply}
             onSendMessage={(text) => handleSendMessage(text)}
-            onApplyCode={(newCode, newLibs) => {
+            onApplyCode={(newCode) => {
               setCode(newCode);
-              if (newLibs) setLibraries(newLibs);
-              setLastCompileError('');
+              setLastRuntimeError('');
               appendLog('已將選定的程式碼套用至編輯器。', 'success');
             }}
             onClearChat={() => setMessages([])}
-            lastCompileError={lastCompileError}
-            onFixCompileError={() =>
-              handleSendMessage('請分析並修復這個編譯錯誤', lastCompileError)
+            lastRuntimeError={lastRuntimeError}
+            onFixRuntimeError={() =>
+              handleSendMessage('請分析並修復這個 MicroPython 錯誤', lastRuntimeError)
             }
           />
         </div>
 
-        {/* Right: Code Editor + Bottom Panel */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="flex-1 min-h-0">
             <CodeEditorPanel
@@ -268,8 +262,7 @@ export default function App() {
               onChange={(val) => setCode(val)}
               onReset={() => {
                 setCode(STARTER_CODE);
-                setLibraries([]);
-                setLastCompileError('');
+                setLastRuntimeError('');
               }}
             />
           </div>
@@ -279,15 +272,13 @@ export default function App() {
             onChangeTab={setBottomTab}
             logs={logs}
             onClearLogs={() => setLogs([])}
-            flashProgress={flashProgress}
-            isFlashing={isFlashing}
+            uploadProgress={uploadProgress}
+            isUploading={isUploading || isFlashingFirmware}
             serialConnected={serialConnected}
             serialLogs={serialLogs}
-            serialBaud={serialBaud}
-            onChangeSerialBaud={setSerialBaud}
-            onConnectSerial={handleConnectSerial}
-            onDisconnectSerial={handleDisconnectSerial}
-            onSendSerial={(text) => serialRef.current.send(text)}
+            onInterrupt={() => serialRef.current.sendInterrupt()}
+            onSoftReset={() => serialRef.current.sendSoftReset()}
+            onSendSerial={(text) => serialRef.current.sendLine(text)}
             onClearSerialLogs={() => setSerialLogs('')}
           />
         </div>
@@ -298,9 +289,9 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         aiConfig={aiConfig}
         onChangeAiConfig={setAiConfig}
-        flashBaud={flashBaud}
-        onChangeFlashBaud={setFlashBaud}
-        health={health}
+        selectedBoard={selectedBoard}
+        onFlashFirmware={handleFlashFirmware}
+        isFlashingFirmware={isFlashingFirmware}
       />
     </div>
   );

@@ -3,8 +3,8 @@ import {
   Terminal,
   Activity,
   Trash2,
-  Plug,
-  PlugZap,
+  Square,
+  RotateCw,
   Send,
 } from 'lucide-react';
 
@@ -13,14 +13,12 @@ export default function BottomPanel({
   onChangeTab,
   logs,
   onClearLogs,
-  flashProgress,
-  isFlashing,
+  uploadProgress,
+  isUploading,
   serialConnected,
   serialLogs,
-  serialBaud,
-  onChangeSerialBaud,
-  onConnectSerial,
-  onDisconnectSerial,
+  onInterrupt,
+  onSoftReset,
   onSendSerial,
   onClearSerialLogs,
 }) {
@@ -29,7 +27,7 @@ export default function BottomPanel({
   const serialEndRef = useRef(null);
 
   useEffect(() => {
-    if (activeTab === 'build') {
+    if (activeTab === 'logs') {
       logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [logs, activeTab]);
@@ -53,23 +51,6 @@ export default function BottomPanel({
       <div className="h-9 px-3 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1">
           <button
-            onClick={() => onChangeTab('build')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === 'build'
-                ? 'bg-slate-800 text-cyan-300'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            <span>編譯與燒錄紀錄</span>
-            {isFlashing && (
-              <span className="ml-1 text-[10px] px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-300">
-                {flashProgress}%
-              </span>
-            )}
-          </button>
-
-          <button
             onClick={() => onChangeTab('serial')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               activeTab === 'serial'
@@ -78,15 +59,32 @@ export default function BottomPanel({
             }`}
           >
             <Activity className="w-3.5 h-3.5" />
-            <span>序列埠監控 (Serial Monitor)</span>
+            <span>序列埠監控 / MicroPython REPL</span>
             {serialConnected && (
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             )}
           </button>
+
+          <button
+            onClick={() => onChangeTab('logs')}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'logs'
+                ? 'bg-slate-800 text-cyan-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            <span>上傳與操作紀錄</span>
+            {isUploading && (
+              <span className="ml-1 text-[10px] px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-300">
+                {uploadProgress}%
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          {activeTab === 'build' ? (
+        <div className="flex items-center gap-1.5">
+          {activeTab === 'logs' ? (
             <button
               onClick={onClearLogs}
               className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 px-2 py-1 rounded hover:bg-slate-800 cursor-pointer"
@@ -96,37 +94,27 @@ export default function BottomPanel({
             </button>
           ) : (
             <>
-              <select
-                value={serialBaud}
-                onChange={(e) => onChangeSerialBaud(Number(e.target.value))}
-                disabled={serialConnected}
-                className="bg-slate-950 border border-slate-800 rounded px-2 py-0.5 text-[11px] text-slate-300 focus:outline-none disabled:opacity-50"
+              <button
+                onClick={onInterrupt}
+                disabled={!serialConnected}
+                title="中斷目前程式 (Ctrl+C)"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-medium disabled:opacity-40 cursor-pointer"
               >
-                <option value={9600}>9600 baud</option>
-                <option value={115200}>115200 baud</option>
-                <option value={921600}>921600 baud</option>
-              </select>
-
-              {serialConnected ? (
-                <button
-                  onClick={onDisconnectSerial}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[11px] font-medium cursor-pointer"
-                >
-                  <PlugZap className="w-3 h-3" />
-                  <span>斷開連線</span>
-                </button>
-              ) : (
-                <button
-                  onClick={onConnectSerial}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-medium cursor-pointer"
-                >
-                  <Plug className="w-3 h-3" />
-                  <span>連線序列埠</span>
-                </button>
-              )}
-
+                <Square className="w-3 h-3" />
+                <span>停止 (Ctrl+C)</span>
+              </button>
+              <button
+                onClick={onSoftReset}
+                disabled={!serialConnected}
+                title="軟重啟 ESP32 (Ctrl+D)"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-[11px] font-medium disabled:opacity-40 cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>重啟 (Ctrl+D)</span>
+              </button>
               <button
                 onClick={onClearSerialLogs}
+                title="清除畫面"
                 className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 px-2 py-1 rounded hover:bg-slate-800 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
@@ -136,22 +124,22 @@ export default function BottomPanel({
         </div>
       </div>
 
-      {/* Flash Progress Bar */}
-      {isFlashing && activeTab === 'build' && (
+      {/* Upload Progress Bar */}
+      {isUploading && (
         <div className="h-1.5 w-full bg-slate-900 overflow-hidden shrink-0">
           <div
             className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-200"
-            style={{ width: `${flashProgress}%` }}
+            style={{ width: `${uploadProgress}%` }}
           />
         </div>
       )}
 
       {/* Body */}
-      {activeTab === 'build' ? (
+      {activeTab === 'logs' ? (
         <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-1">
           {logs.length === 0 ? (
             <p className="text-slate-600">
-              尚未有編譯或燒錄紀錄。點擊右上角「編譯檢查」或「編譯並燒錄到 ESP32」開始。
+              尚未有操作紀錄。點擊上方「連接 ESP32」或「上傳到 ESP32 (main.py)」開始。
             </p>
           ) : (
             logs.map((entry, idx) => (
@@ -179,7 +167,7 @@ export default function BottomPanel({
           <div className="flex-1 overflow-y-auto p-3 font-mono text-xs text-emerald-300/90 whitespace-pre-wrap break-all">
             {serialLogs || (
               <span className="text-slate-600">
-                點擊右上角「連線序列埠」選擇你的 ESP32 USB Port，即可即時查看 Serial.println() 輸出（需使用 Chrome / Edge）。
+                點擊上方「連接 ESP32」選擇你的 USB 序列埠後，這裡會即時顯示 print() 輸出與 MicroPython REPL 訊息。
               </span>
             )}
             <div ref={serialEndRef} />
@@ -194,7 +182,7 @@ export default function BottomPanel({
               onChange={(e) => setSerialInput(e.target.value)}
               disabled={!serialConnected}
               placeholder={
-                serialConnected ? '輸入要傳送給 ESP32 的指令...' : '請先連線序列埠'
+                serialConnected ? '輸入 Python 指令或文字送到 REPL (Enter)...' : '請先連接 ESP32'
               }
               className="flex-1 bg-slate-950 border border-slate-800 rounded-md px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
             />

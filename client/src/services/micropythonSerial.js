@@ -1,0 +1,322 @@
+import { ESPLoader, Transport } from 'esptool-js';
+
+export function isWebSerialSupported() {
+  return typeof navigator !== 'undefined' && 'serial' in navigator;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Manages a persistent WebSerial connection to an ESP32 running MicroPython.
+ * Supports Raw REPL file upload (main.py), immediate RAM execution, Ctrl-C, Ctrl-D, and Serial Monitor.
+ */
+export class MicroPythonSerialClient {
+  constructor() {
+    this.port = null;
+    this.reader = null;
+    this.writer = null;
+    this.keepReading = false;
+    this.buffer = '';
+    this.onDataCallback = null;
+    this.onDisconnectCallback = null;
+  }
+
+  isConnected() {
+    return Boolean(this.port && this.writer);
+  }
+
+  async connect({ baudRate = 115200, onData, onDisconnect } = {}) {
+    if (!isWebSerialSupported()) {
+      throw new Error('目前瀏覽器不支援 WebSerial API，請使用電腦版 Chrome 或 Microsoft Edge。');
+    }
+
+    if (this.isConnected()) {
+      return;
+    }
+
+    this.onDataCallback = onData;
+    this.onDisconnectCallback = onDisconnect;
+
+    this.port = await navigator.serial.requestPort();
+    await this.port.open({ baudRate });
+    this.keepReading = true;
+    this.buffer = '';
+
+    const decoder = new TextDecoderStream();
+    this.readableStreamClosed = this.port.readable.pipeTo(decoder.writable);
+    this.reader = decoder.readable.getReader();
+
+    const encoder = new TextEncoderStream();
+    this.writableStreamClosed = encoder.readable.pipeTo(this.port.writable);
+    this.writer = encoder.writable.getWriter();
+
+    (async () => {
+      try {
+        while (this.keepReading) {
+          const { value, done } = await this.reader.read();
+          if (done) break;
+          if (value) {
+            this.buffer += value;
+            if (this.buffer.length > 20000) {
+              this.buffer = this.buffer.slice(-10000);
+            }
+            this.onDataCallback?.(value);
+          }
+        }
+      } catch {
+        // stream closed or device unplugged
+      } finally {
+        this.cleanupRefs();
+        this.onDisconnectCallback?.();
+      }
+    })();
+  }
+
+  cleanupRefs() {
+    this.keepReading = false;
+    this.port = null;
+    this.reader = null;
+    this.writer = null;
+  }
+
+  async disconnect() {
+    this.keepReading = false;
+    try {
+      await this.reader?.cancel();
+      await this.readableStreamClosed?.catch(() => {});
+    } catch {
+      // ignore
+    }
+    try {
+      await this.writer?.close();
+      await this.writableStreamClosed?.catch(() => {});
+    } catch {
+      // ignore
+    }
+    try {
+      await this.port?.close();
+    } catch {
+      // ignore
+    }
+    this.cleanupRefs();
+  }
+
+  async writeRaw(text) {
+    if (!this.writer) throw new Error('尚未連線至 ESP32。');
+    await this.writer.write(text);
+  }
+
+  async waitForText(target, timeoutMs = 4000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (this.buffer.includes(target)) {
+        return true;
+      }
+      await sleep(30);
+    }
+    return false;
+  }
+
+  async enterRawRepl() {
+    // Send Ctrl-C twice to interrupt any running while True loop
+    await this.writeRaw('\r\x03\x03');
+    await sleep(150);
+    this.buffer = '';
+    // Send Ctrl-A to enter Raw REPL
+    await this.writeRaw('\x01');
+    const ok = await this.waitForText('raw REPL; CTRL-B to exit', 3000);
+    if (!ok) {
+      throw new Error(
+        '無法進入 MicroPython Raw REPL。請確認 ESP32 已燒錄 MicroPython 韌體，或嘗試先按一下 ESP32 上的 RST/EN 鍵。'
+      );
+    }
+    await sleep(50);
+  }
+
+  async execRaw(pythonCode) {
+    this.buffer = '';
+    // Send code in chunks so we don't overflow USB-UART buffer
+    const chunkSize = 256;
+    for (let i = 0; i < pythonCode.length; i += chunkSize) {
+      await this.writeRaw(pythonCode.slice(i, i + chunkSize));
+      await sleep(15);
+    }
+    // Ctrl-D to execute in Raw REPL
+    await this.writeRaw('\x04');
+
+    const ok = await this.waitForText('OK', 4000);
+    if (!ok) {
+      throw new Error('ESP32 未回應執行確認 (OK)。');
+    }
+
+    // Wait for completion marker \x04>
+    await this.waitForText('\x04>', 5000);
+
+    // Check if MicroPython returned a Traceback error between \x04 and \x04>
+    const parts = this.buffer.split('\x04');
+    if (parts.length >= 2 && parts[1].trim().length > 0) {
+      const errText = parts[1].replace(/>/g, '').trim();
+      if (errText) {
+        throw new Error(errText);
+      }
+    }
+  }
+
+  async exitRawRepl() {
+    await this.writeRaw('\x02');
+    await sleep(80);
+  }
+
+  /**
+   * Upload code as main.py on ESP32 flash and soft-reset so it runs automatically.
+   */
+  async uploadAndRunMainPy(code, { onLog, onProgress } = {}) {
+    onLog?.('正在中斷目前程式並進入 MicroPython Raw REPL...');
+    onProgress?.(20);
+    await this.enterRawRepl();
+
+    onLog?.('正在寫入 main.py 至 ESP32 內部儲存空間...');
+    onProgress?.(45);
+
+    const b64 = utf8ToBase64(code);
+    const chunkLen = 512;
+    const chunks = [];
+    for (let i = 0; i < b64.length; i += chunkLen) {
+      chunks.push(b64.slice(i, i + chunkLen));
+    }
+
+    let script = "import ubinascii\nf = open('main.py', 'wb')\n";
+    for (const c of chunks) {
+      script += `f.write(ubinascii.a2b_base64('${c}'))\n`;
+    }
+    script += 'f.close()\n';
+
+    await this.execRaw(script);
+    onProgress?.(85);
+
+    onLog?.('寫入成功！正在重新啟動 ESP32 執行 main.py...');
+    await this.exitRawRepl();
+    // Soft reset (Ctrl-D in normal REPL) runs boot.py -> main.py
+    await this.writeRaw('\x04');
+    onProgress?.(100);
+  }
+
+  /**
+   * Run code immediately in RAM without overwriting main.py.
+   */
+  async runInRam(code, { onLog } = {}) {
+    onLog?.('正在進入 MicroPython Raw REPL...');
+    await this.enterRawRepl();
+
+    onLog?.('正在傳送程式至 RAM 執行（輸出將顯示於序列埠監控）...');
+    this.buffer = '';
+    const chunkSize = 256;
+    for (let i = 0; i < code.length; i += chunkSize) {
+      await this.writeRaw(code.slice(i, i + chunkSize));
+      await sleep(15);
+    }
+    await this.writeRaw('\x04');
+  }
+
+  async sendInterrupt() {
+    await this.writeRaw('\r\x03\x03');
+  }
+
+  async sendSoftReset() {
+    await this.writeRaw('\x04');
+  }
+
+  async sendLine(text) {
+    await this.writeRaw(`${text}\r\n`);
+  }
+}
+
+/**
+ * Flash a MicroPython .bin firmware file onto a blank ESP32 using esptool-js.
+ */
+export async function flashMicroPythonFirmware({
+  arrayBuffer,
+  flashOffset = 0x1000,
+  baudrate = 115200,
+  onLog,
+  onProgress,
+}) {
+  if (!isWebSerialSupported()) {
+    throw new Error('目前瀏覽器不支援 WebSerial API，請使用 Chrome 或 Edge。');
+  }
+
+  const port = await navigator.serial.requestPort();
+  const transport = new Transport(port, true);
+
+  const terminal = {
+    clean() {},
+    writeLine(data) {
+      if (data) onLog?.(data);
+    },
+    write(data) {
+      if (data && data.trim()) onLog?.(data.trim());
+    },
+  };
+
+  const esploader = new ESPLoader({
+    transport,
+    baudrate,
+    romBaudrate: 115200,
+    terminal,
+  });
+
+  try {
+    onLog?.('正在連線至 ESP32 Bootloader...');
+    const chip = await esploader.main();
+    onLog?.(`成功偵測晶片：${chip}`);
+
+    const bytes = new Uint8Array(arrayBuffer);
+    let binaryData = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      binaryData += String.fromCharCode(bytes[i]);
+    }
+
+    onLog?.(`開始寫入 MicroPython 韌體（位址 0x${flashOffset.toString(16)}，大小 ${(bytes.length / 1024).toFixed(1)} KB）...`);
+    await esploader.writeFlash({
+      fileArray: [{ data: binaryData, address: flashOffset }],
+      flashSize: 'keep',
+      flashMode: 'keep',
+      flashFreq: 'keep',
+      eraseAll: false,
+      compress: true,
+      reportProgress: (_fileIndex, written, total) => {
+        if (total > 0) {
+          onProgress?.(Math.min(100, Math.round((written / total) * 100)));
+        }
+      },
+    });
+
+    onProgress?.(100);
+    onLog?.('韌體燒錄完成！正在重新啟動 ESP32...');
+    if (typeof esploader.hardReset === 'function') {
+      await esploader.hardReset();
+    }
+  } finally {
+    try {
+      await transport.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      if (port.readable || port.writable) await port.close();
+    } catch {
+      // ignore
+    }
+  }
+}

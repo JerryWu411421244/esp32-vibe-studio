@@ -3,7 +3,6 @@ import {
   Send,
   Sparkles,
   Wrench,
-  Package,
   Cable,
   Check,
   Loader2,
@@ -20,8 +19,8 @@ export default function AiChatPanel({
   onSendMessage,
   onApplyCode,
   onClearChat,
-  lastCompileError,
-  onFixCompileError,
+  lastRuntimeError,
+  onFixRuntimeError,
 }) {
   const [input, setInput] = useState('');
   const endRef = useRef(null);
@@ -44,7 +43,7 @@ export default function AiChatPanel({
       <div className="h-10 px-3 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
           <Sparkles className="w-4 h-4 text-cyan-400" />
-          <span>AI Vibe-Coding 助手</span>
+          <span>AI Vibe-Coding 助手 (MicroPython)</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -69,14 +68,14 @@ export default function AiChatPanel({
         </div>
       </div>
 
-      {/* Compile Error Auto-Fix Banner */}
-      {lastCompileError && (
+      {/* Runtime Error Auto-Fix Banner */}
+      {lastRuntimeError && (
         <div className="m-2.5 mb-0 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 flex items-center justify-between gap-2 shrink-0">
           <div className="text-[11px] text-rose-200 line-clamp-2">
-            偵測到編譯錯誤，可讓 AI 自動分析並修正程式碼。
+            偵測到 MicroPython 執行錯誤，可讓 AI 自動修復。
           </div>
           <button
-            onClick={onFixCompileError}
+            onClick={onFixRuntimeError}
             disabled={isGenerating}
             className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
           >
@@ -95,10 +94,10 @@ export default function AiChatPanel({
             </div>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-200">
-                用自然語言寫 ESP32 程式
+                用自然語言寫 ESP32 MicroPython
               </p>
               <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                描述你想做的感測器、Wi-Fi、LED 或馬達控制，AI 會自動生成完整 Arduino C++ 程式與接線建議。
+                描述你想做的感測器、Wi-Fi、LED 或馬達控制，AI 會直接生成可執行的 <code>main.py</code>，免編譯一鍵上傳！
               </p>
             </div>
             <div className="w-full space-y-1.5 pt-2">
@@ -136,7 +135,6 @@ export default function AiChatPanel({
               >
                 <p className="whitespace-pre-wrap">{msg.content}</p>
 
-                {/* Wiring Info */}
                 {msg.wiring?.length > 0 && (
                   <div className="mt-2.5 pt-2 border-t border-slate-700/70 space-y-1">
                     <div className="flex items-center gap-1 text-[11px] font-semibold text-amber-300">
@@ -151,26 +149,10 @@ export default function AiChatPanel({
                   </div>
                 )}
 
-                {/* Libraries Info */}
-                {msg.libraries?.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-700/70 flex flex-wrap items-center gap-1.5">
-                    <Package className="w-3.5 h-3.5 text-cyan-400" />
-                    {msg.libraries.map((lib, i) => (
-                      <span
-                        key={i}
-                        className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-cyan-300"
-                      >
-                        {lib}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* Apply Code Button */}
                 {msg.code && (
                   <div className="mt-2.5 pt-2 border-t border-slate-700/70 flex justify-end">
                     <button
-                      onClick={() => onApplyCode(msg.code, msg.libraries)}
+                      onClick={() => onApplyCode(msg.code)}
                       className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-medium transition-colors cursor-pointer"
                     >
                       <Check className="w-3 h-3" />
@@ -186,7 +168,7 @@ export default function AiChatPanel({
         {isGenerating && (
           <div className="flex items-center gap-2 text-xs text-cyan-400 px-2 py-1">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>AI 正在撰寫 ESP32 程式碼...</span>
+            <span>AI 正在撰寫 MicroPython 程式碼...</span>
           </div>
         )}
         <div ref={endRef} />

@@ -49,7 +49,20 @@ export class MicroPythonSerialClient {
     this.onDisconnectCallback = onDisconnect;
 
     this.port = await navigator.serial.requestPort();
-    await this.port.open({ baudRate });
+
+    if (!this.port.readable && !this.port.writable) {
+      try {
+        await this.port.open({ baudRate });
+      } catch (err) {
+        if (String(err?.message || '').toLowerCase().includes('already open')) {
+          throw new Error(
+            '此序列埠已被其他分頁或程式（例如 Arduino IDE / Thonny）佔用。請關閉其他佔用中的分頁或重新整理本網頁（或重插 USB 線）後再試。'
+          );
+        }
+        throw err;
+      }
+    }
+
     this.keepReading = true;
     this.buffer = '';
 
